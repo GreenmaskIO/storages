@@ -10,6 +10,18 @@ as the body of the draft GitHub release, so every released version must have a
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-06
+
+### Changed
+
+- AWS SDK for the `s3` backend: `aws-sdk-go-v2` to 1.48.2, `service/s3` to
+  1.116.2, `feature/s3/manager` to 1.23.30, `config` to 1.33.23,
+  `credentials` to 1.21.5, `service/sts` to 1.53.2, `smithy-go` to 1.28.11.
+- `github.com/pkg/sftp` to 1.13.13. The `ssh` backend's client closes the SSH
+  session when `NewClient` fails, and returns an error when the server reuses
+  an open handle. The release also fixes GHSA-2cq8-f6vp-3rjq, which affects
+  only `sftp.RequestServer` and is not reachable from this library.
+
 ## [0.5.1] - 2026-11-18
 
 ### Changed

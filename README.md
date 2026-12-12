@@ -219,30 +219,16 @@ object it reads is decrypted. Keys, listings and the directory tree pass
 through unchanged; `Stat`, `List` and `CopyStat.Bytes` report plaintext sizes.
 
 ```go
-key, err := encrypted.ParseKey(os.Getenv("STORAGE_KEY")) // AGE-SECRET-KEY-PQ-1... or AGE-SECRET-KEY-1...
-if err != nil {
-	return err // errors.Is(err, encrypted.ErrInvalidKey)
-}
+key, err := encrypted.ParseKey(os.Getenv("STORAGE_KEY")) // ErrInvalidKey if it is not one age key
 st, err := encrypted.New(s3Storage, key)
 ```
 
-**Keys.** A key is one line, and whoever holds it both writes and reads.
-Generate it once with `age-keygen -o storage.key` and keep the file like a
-password: it cannot be recovered, and without it the objects are noise.
-`encrypted.ParseKey` takes the bare line or the whole file age-keygen writes,
-and accepts both kinds of native age key:
-
-- a post-quantum hybrid key, `AGE-SECRET-KEY-PQ-1...`, which age-keygen makes
-  since age 1.4;
-- an X25519 key, `AGE-SECRET-KEY-1...`, which older age-keygen makes and
-  `age-keygen -pq=false` still does.
-
-Anything else, including a public key, two keys, a passphrase or an SSH key,
-is `encrypted.ErrInvalidKey`. The key file also works with the age CLI, so an
-object stays readable without your program. The public key (`age1pq1...` or
-`age1...`, `Key.Recipient()` and `Storage.Recipient()`) is safe to log and to
-store, and lets a start-up check confirm the right key was supplied. Runnable
-example, including the key file's format and loading:
+**Keys.** Generate a key once with `age-keygen -o storage.key` and keep the
+file like a password: it cannot be recovered, and without it the objects are
+noise. `ParseKey` takes the key line or the whole file, a post-quantum
+(`AGE-SECRET-KEY-PQ-1...`) or an X25519 (`AGE-SECRET-KEY-1...`) key. The public
+key, `Recipient()`, is safe to log and lets a start-up check confirm the right
+key was supplied. Runnable example:
 [`examples/encrypted_key_file`](examples/encrypted_key_file).
 
 - **Range reads stay cheap.** `GetObjectRange` decrypts only the 64 KiB chunks
@@ -252,14 +238,9 @@ example, including the key file's format and loading:
   two requests on a small object and four on a large one.
 - **Copies stay server-side.** A ciphertext does not depend on its key, so
   `Copy` and `CopyAll` copy it as is.
-- **One key per storage.** The plaintext size is computed from the stored size
-  and the header length of the storage's own key: about 200 bytes of overhead
-  for an X25519 key, about 1.6 KiB for a hybrid one, on every object. An object
-  written with a key of the other kind reports a wrong size and may fail a
-  range read as `ErrCorruptObject`; `GetObject` reports it as
-  `encrypted.ErrNoKey`. Changing the key, its kind included, means another
-  storage: objects are not re-encrypted. Store `Recipient()` next to the data
-  to catch a wrong key before anything is written.
+- **One key per storage.** Sizes are computed for the storage's own key, and a
+  key, its type included, cannot be changed: objects are not re-encrypted. A
+  post-quantum key adds about 1.6 KiB to every object, an X25519 one 200 bytes.
 - **Every object is a standard age file**: `age -d -i key.txt` decrypts one.
 - An object of another key is `encrypted.ErrNoKey`; one truncated, altered
   or never encrypted is `encrypted.ErrCorruptObject`. A stored size no age file

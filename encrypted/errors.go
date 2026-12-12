@@ -16,8 +16,15 @@ package encrypted
 
 import "errors"
 
-// ErrNoKey reports an object encrypted to another identity than the storage's.
-var ErrNoKey = errors.New("object is not encrypted to this identity")
+// ErrInvalidKey reports a string ParseKey does not accept as a key, or the zero
+// Key passed to New.
+var ErrInvalidKey = errors.New("invalid age key")
+
+// ErrNoStore reports a nil store passed to New.
+var ErrNoStore = errors.New("no store to wrap")
+
+// ErrNoKey reports an object encrypted to another key than the storage's.
+var ErrNoKey = errors.New("object is not encrypted to this key")
 
 // ErrCorruptObject reports an object that is not a whole age file: truncated,
 // altered, overwritten mid-read, or never encrypted.

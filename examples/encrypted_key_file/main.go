@@ -13,8 +13,8 @@
 // limitations under the License.
 
 // Command encrypted_key_file shows the key lifecycle of an encrypted storage:
-// how an application creates an age identity once, keeps it in a file in the
-// format age-keygen writes, loads it on every start, and wraps a storage with it.
+// how an application creates an age key once, keeps it in a file in the format
+// age-keygen writes, loads it on every start, and wraps a storage with it.
 //
 // The key file is the same one `age-keygen -o storage.key` produces, so the
 // objects stay readable with the age CLI (`age -d -i storage.key < object`)
@@ -62,7 +62,7 @@ func run(ctx context.Context) error {
 
 	// 1. First start: there is no key yet, so create one and keep it. Losing this
 	//    file loses every object written with it; back it up like a password.
-	identity, err := age.GenerateX25519Identity()
+	identity, err := age.GenerateHybridIdentity()
 	if err != nil {
 		return err
 	}
@@ -75,9 +75,9 @@ func run(ctx context.Context) error {
 	}
 	fmt.Printf("key file %s:\n%s\n", keyPath, keyFile)
 
-	// 2. Every start: load the identity from the file. The application never
-	//    holds the key as anything but this parsed value.
-	loaded, err := loadIdentity(keyPath)
+	// 2. Every start: load the key from the file. encrypted.ParseKey takes the
+	//    whole file, comments included, and refuses anything but one age key.
+	loaded, err := loadKey(keyPath)
 	if err != nil {
 		return err
 	}
@@ -120,8 +120,12 @@ func run(ctx context.Context) error {
 	fmt.Printf("through encrypted: %q\n", got)
 	fmt.Printf("on disk:           %q... (%d bytes)\n", raw[:len("age-encryption.org/v1")], len(raw))
 
-	// 4. Another identity cannot read the objects: ErrNoKey, not a corrupt object.
-	other, err := age.GenerateX25519Identity()
+	// 4. Another key cannot read the objects: ErrNoKey, not a corrupt object.
+	otherIdentity, err := age.GenerateHybridIdentity()
+	if err != nil {
+		return err
+	}
+	other, err := encrypted.ParseKey(otherIdentity.String())
 	if err != nil {
 		return err
 	}
@@ -137,7 +141,7 @@ func run(ctx context.Context) error {
 // writeKeyFile writes identity to path in the format age-keygen uses: the
 // creation time and the public key as comments, then the secret key. Only the
 // owner can read it.
-func writeKeyFile(path string, identity *age.X25519Identity) error {
+func writeKeyFile(path string, identity *age.HybridIdentity) error {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "# created: %s\n", time.Now().Format(time.RFC3339))
 	fmt.Fprintf(&buf, "# public key: %s\n", identity.Recipient())
@@ -145,32 +149,17 @@ func writeKeyFile(path string, identity *age.X25519Identity) error {
 	return os.WriteFile(path, buf.Bytes(), 0o600)
 }
 
-// loadIdentity reads the one X25519 identity in an age-keygen key file.
-// encrypted.New needs exactly that type: the plaintext sizes it reports are
-// computed for one X25519 recipient, so a post-quantum or a second identity is
-// refused here with a message naming the file.
-func loadIdentity(path string) (*age.X25519Identity, error) {
-	f, err := os.Open(path)
+// loadKey reads the key in an age-keygen key file.
+func loadKey(path string) (encrypted.Key, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return encrypted.Key{}, err
 	}
-	defer func() {
-		if err := f.Close(); err != nil {
-			fmt.Fprintf(os.Stderr, "close key file: %v\n", err)
-		}
-	}()
-	identities, err := age.ParseIdentities(f)
+	key, err := encrypted.ParseKey(string(data))
 	if err != nil {
-		return nil, fmt.Errorf("parse key file %s: %w", path, err)
+		return encrypted.Key{}, fmt.Errorf("key file %s: %w", path, err)
 	}
-	if len(identities) != 1 {
-		return nil, fmt.Errorf("key file %s holds %d identities, need exactly one", path, len(identities))
-	}
-	identity, ok := identities[0].(*age.X25519Identity)
-	if !ok {
-		return nil, fmt.Errorf("key file %s holds a %T, need an X25519 identity (AGE-SECRET-KEY-1...)", path, identities[0])
-	}
-	return identity, nil
+	return key, nil
 }
 
 func readObject(ctx context.Context, st interface {

@@ -10,6 +10,28 @@ as the body of the draft GitHub release, so every released version must have a
 
 ## [Unreleased]
 
+### Added
+
+- `encrypted` accepts the post-quantum hybrid age keys (`AGE-SECRET-KEY-PQ-1…`)
+  that `age-keygen` makes by default since age 1.4, as well as X25519 keys
+  (`AGE-SECRET-KEY-1…`). A hybrid key adds about 1.6 KiB to every object,
+  against about 200 bytes for an X25519 one.
+- `encrypted.ParseKey` parses one age key, as a bare line or a whole
+  age-keygen key file, into an `encrypted.Key`. Anything else, such as a public
+  key, two keys, a passphrase or an SSH key, is `encrypted.ErrInvalidKey`, and
+  so is the zero `Key` passed to `encrypted.New`.
+- `encrypted.ErrNoStore`: `encrypted.New` returns it for a nil store.
+  `Key.Recipient` returns the public key.
+
+### Changed
+
+- **Breaking:** `encrypted.New` takes an `encrypted.Key` instead of an
+  `*age.X25519Identity`. Parse the key with `encrypted.ParseKey`.
+- **Breaking:** `encrypted.Storage.Recipient` returns the public key as a
+  string instead of an `*age.X25519Recipient`.
+- `encrypted.ErrNoKey` reads "object is not encrypted to this key".
+- `filippo.io/age` to 1.4.0.
+
 ## [0.5.2] - 2026-12-06
 
 ### Changed

@@ -10,18 +10,20 @@ as the body of the draft GitHub release, so every released version must have a
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
 ### Added
 
 - `encrypted` accepts the post-quantum hybrid age keys (`AGE-SECRET-KEY-PQ-1…`)
-  that `age-keygen` makes by default since age 1.4, as well as X25519 keys
-  (`AGE-SECRET-KEY-1…`). A hybrid key adds about 1.6 KiB to every object,
-  against about 200 bytes for an X25519 one.
+  that `age-keygen` makes by default since age 1.4. X25519 keys
+  (`AGE-SECRET-KEY-1…`) still work. A hybrid key adds about 1.6 KiB to every
+  object, against about 200 bytes for an X25519 one.
 - `encrypted.ParseKey` parses one age key, as a bare line or a whole
-  age-keygen key file, into an `encrypted.Key`. Anything else, such as a public
-  key, two keys, a passphrase or an SSH key, is `encrypted.ErrInvalidKey`, and
-  so is the zero `Key` passed to `encrypted.New`.
+  age-keygen key file, into an `encrypted.Key`, and `Key.Recipient` returns its
+  public key. Anything else, such as a public key, two keys, a passphrase or an
+  SSH key, is `encrypted.ErrInvalidKey`, and so is the zero `Key` passed to
+  `encrypted.New`.
 - `encrypted.ErrNoStore`: `encrypted.New` returns it for a nil store.
-  `Key.Recipient` returns the public key.
 
 ### Changed
 
@@ -31,6 +33,17 @@ as the body of the draft GitHub release, so every released version must have a
   string instead of an `*age.X25519Recipient`.
 - `encrypted.ErrNoKey` reads "object is not encrypted to this key".
 - `filippo.io/age` to 1.4.0.
+- AWS SDK for the `s3` backend: `aws-sdk-go-v2` to 1.49.0, `service/s3` to
+  1.117.1, `feature/s3/manager` to 1.23.34, `config` to 1.33.26,
+  `credentials` to 1.21.7, `service/sts` to 1.54.0, `smithy-go` to 1.28.13.
+- `golang.org/x/crypto` to 0.60.0 and `golang.org/x/net` to 0.63.0.
+- `github.com/spf13/afero` to 1.16.1.
+
+### Security
+
+- The `tests/integration` module moves `github.com/klauspost/compress` to
+  1.20.5 (GHSA-fpmh-frq8-7rj8). That module is not published and the package is
+  not in the library's module graph.
 
 ## [0.5.2] - 2026-12-06
 
@@ -298,5 +311,18 @@ Initial release, extracted from [greenmask](https://github.com/greenmaskio/green
 - `storagetest` — a shared conformance suite (standard library only) for
   validating third-party backends against the `Storager` contract.
 
+[Unreleased]: https://github.com/greenmaskio/storages/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/greenmaskio/storages/releases/tag/v0.6.0
+[0.5.2]: https://github.com/greenmaskio/storages/releases/tag/v0.5.2
+[0.5.1]: https://github.com/greenmaskio/storages/releases/tag/v0.5.1
+[0.5.0]: https://github.com/greenmaskio/storages/releases/tag/v0.5.0
+[0.4.1]: https://github.com/greenmaskio/storages/releases/tag/v0.4.1
+[0.4.0]: https://github.com/greenmaskio/storages/releases/tag/v0.4.0
+[0.3.5]: https://github.com/greenmaskio/storages/releases/tag/v0.3.5
+[0.3.4]: https://github.com/greenmaskio/storages/releases/tag/v0.3.4
+[0.3.3]: https://github.com/greenmaskio/storages/releases/tag/v0.3.3
+[0.3.2]: https://github.com/greenmaskio/storages/releases/tag/v0.3.2
+[0.3.1]: https://github.com/greenmaskio/storages/releases/tag/v0.3.1
+[0.3.0]: https://github.com/greenmaskio/storages/releases/tag/v0.3.0
 [0.2.0]: https://github.com/greenmaskio/storages/releases/tag/v0.2.0
 [0.1.0]: https://github.com/greenmaskio/storages/releases/tag/v0.1.0

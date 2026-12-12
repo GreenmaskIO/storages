@@ -13,9 +13,9 @@
 // limitations under the License.
 
 // Package encrypted wraps a Storager so that every object it writes is an age
-// file encrypted to one X25519 identity, and every object it reads is
-// decrypted. Keys, listings and the directory tree pass through unchanged;
-// sizes are reported in plaintext bytes. How a range read is served is
+// file encrypted to one age key, and every object it reads is decrypted.
+// Object keys, listings and the directory tree pass through unchanged; sizes
+// are reported in plaintext bytes. How a range read is served is
 // explained at the top of range.go.
 package encrypted
 
@@ -34,11 +34,10 @@ import (
 
 // Storage is the decorator New returns.
 type Storage struct {
-	store     storages.Storager
-	identity  *age.X25519Identity
-	recipient *age.X25519Recipient
-	layout    layout
-	logger    *slog.Logger
+	store  storages.Storager
+	key    Key
+	layout layout
+	logger *slog.Logger
 }
 
 var _ storages.Storager = (*Storage)(nil)
@@ -54,31 +53,30 @@ func WithLogger(logger *slog.Logger) Option {
 	}
 }
 
-// New wraps store so that its objects are encrypted to identity. Pass a guarded
-// store: the keys are handed to it unchanged.
-func New(store storages.Storager, identity *age.X25519Identity, opts ...Option) (*Storage, error) {
+// New wraps store so that its objects are encrypted to key. Pass a guarded
+// store: the object keys are handed to it unchanged. A nil store is ErrNoStore,
+// the zero Key ErrInvalidKey.
+func New(store storages.Storager, key Key, opts ...Option) (*Storage, error) {
 	if store == nil {
-		return nil, errors.New("encrypted storage needs a store")
+		return nil, ErrNoStore
 	}
-	if identity == nil {
-		return nil, errors.New("encrypted storage needs an identity")
+	if key.identity == nil {
+		return nil, fmt.Errorf("%w: none given", ErrInvalidKey)
 	}
-	recipient := identity.Recipient()
-	payloadOffset, err := measurePayloadOffset(recipient)
+	payloadOffset, err := measurePayloadOffset(key.recipient)
 	if err != nil {
 		return nil, err
 	}
 	// A range read holds the first headerReadSize bytes and expects the header and
-	// nonce in them; one X25519 stanza makes a header of about 200 bytes.
+	// nonce in them: about 200 bytes for an X25519 key, 1.6 KiB for a hybrid one.
 	if payloadOffset > headerReadSize {
 		return nil, fmt.Errorf("age header of %d bytes exceeds the %d a range read holds", payloadOffset, headerReadSize)
 	}
 	s := &Storage{
-		store:     store,
-		identity:  identity,
-		recipient: recipient,
-		layout:    layout{payloadOffset: payloadOffset},
-		logger:    slog.New(slog.DiscardHandler),
+		store:  store,
+		key:    key,
+		layout: layout{payloadOffset: payloadOffset},
+		logger: slog.New(slog.DiscardHandler),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -100,14 +98,13 @@ func measurePayloadOffset(recipient age.Recipient) (int64, error) {
 	return int64(buf.Len()) - tagSize, nil
 }
 
-// rewrap returns a Storage over sub with the same identity.
+// rewrap returns a Storage over sub with the same key.
 func (s *Storage) rewrap(sub storages.Storager) *Storage {
 	return &Storage{
-		store:     sub,
-		identity:  s.identity,
-		recipient: s.recipient,
-		layout:    s.layout,
-		logger:    s.logger,
+		store:  sub,
+		key:    s.key,
+		layout: s.layout,
+		logger: s.logger,
 	}
 }
 
@@ -161,15 +158,15 @@ func (s *Storage) Exists(ctx context.Context, fileName string) (bool, error) {
 
 // PutObject encrypts body on its way to the store; a failed read fails the put.
 func (s *Storage) PutObject(ctx context.Context, filePath string, body io.Reader) error {
-	ciphertext, err := age.EncryptReader(body, s.recipient)
+	ciphertext, err := age.EncryptReader(body, s.key.recipient)
 	if err != nil {
 		return fmt.Errorf("encrypt %q: %w", filePath, err)
 	}
 	return s.store.PutObject(ctx, filePath, ciphertext)
 }
 
-// GetObject decrypts the object as it is read. An object of another identity
-// is ErrNoKey; one that does not authenticate is ErrCorruptObject, possibly
+// GetObject decrypts the object as it is read. An object of another key is
+// ErrNoKey; one that does not authenticate is ErrCorruptObject, possibly
 // only once the read reaches the damage.
 func (s *Storage) GetObject(ctx context.Context, filePath string) (io.ReadCloser, error) {
 	body, err := s.store.GetObject(ctx, filePath)
@@ -177,7 +174,7 @@ func (s *Storage) GetObject(ctx context.Context, filePath string) (io.ReadCloser
 		return nil, err
 	}
 	src := &sourceReader{reader: body}
-	plain, err := age.Decrypt(src, s.identity)
+	plain, err := age.Decrypt(src, s.key.identity)
 	if err != nil {
 		s.closeAfterFailure(filePath, body)
 		return nil, newDecryptError(filePath, src.err, err)
@@ -221,7 +218,7 @@ func (s *Storage) GetObjectRange(ctx context.Context, filePath string, offset, l
 	if err != nil {
 		return nil, err
 	}
-	plain, _, err := age.DecryptReaderAt(src, stat.Size, s.identity)
+	plain, _, err := age.DecryptReaderAt(src, stat.Size, s.key.identity)
 	if err != nil {
 		s.closeAfterFailure(filePath, src)
 		return nil, newDecryptError(filePath, src.sourceErr(), err)
@@ -264,8 +261,9 @@ func (s *Storage) Ping(ctx context.Context) error { return s.store.Ping(ctx) }
 
 func (s *Storage) Close() error { return s.store.Close() }
 
-// Recipient returns the public key every object is encrypted to.
-func (s *Storage) Recipient() *age.X25519Recipient { return s.recipient }
+// Recipient returns the public key every object is encrypted to, as
+// Key.Recipient does.
+func (s *Storage) Recipient() string { return s.key.Recipient() }
 
 // plainCopyStat reports a copy's bytes in plaintext; a copy onto itself stays 0.
 func (s *Storage) plainCopyStat(stat storages.CopyStat) storages.CopyStat {
@@ -281,8 +279,7 @@ func (s *Storage) closeAfterFailure(key string, closer io.Closer) {
 	}
 }
 
-// newDecryptError tells apart a store that failed, an identity that does not
-// match, and an object that does not decrypt.
+// newDecryptError tells apart a store that failed, a key that does not match, and an object that does not decrypt.
 func newDecryptError(key string, sourceErr, err error) error {
 	if sourceErr != nil {
 		return fmt.Errorf("read %q: %w", key, sourceErr)

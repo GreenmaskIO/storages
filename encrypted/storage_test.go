@@ -36,33 +36,39 @@ import (
 )
 
 func TestConformance(t *testing.T) {
-	storagetest.Run(t, func(t *testing.T) storages.Storager {
-		return newTestStorage(t, inmemory.New(""))
-	})
+	for _, kt := range keyTypes {
+		t.Run(kt.name, func(t *testing.T) {
+			storagetest.Run(t, func(t *testing.T) storages.Storager {
+				return newTestStorageWith(t, inmemory.New(""), kt.key(t))
+			})
+		})
+	}
 }
 
 func TestStorage_Stat_plaintextSizeAtChunkBoundaries(t *testing.T) {
 	tests := []int{0, 1, chunkSize - 1, chunkSize, chunkSize + 1, 2 * chunkSize, 2*chunkSize + 7}
-	for _, size := range tests {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			inner := inmemory.New("")
-			st := newTestStorage(t, inner)
-			content := newContent(size)
-			require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(content)))
+	for _, kt := range keyTypes {
+		for _, size := range tests {
+			t.Run(fmt.Sprintf("%s/%d", kt.name, size), func(t *testing.T) {
+				inner := inmemory.New("")
+				st := newTestStorageWith(t, inner, kt.key(t))
+				content := newContent(size)
+				require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(content)))
 
-			stat, err := st.Stat("obj")
-			require.NoError(t, err)
-			objects, err := st.List(t.Context(), "")
-			require.NoError(t, err)
-			raw, err := inner.Stat("obj")
-			require.NoError(t, err)
+				stat, err := st.Stat("obj")
+				require.NoError(t, err)
+				objects, err := st.List(t.Context(), "")
+				require.NoError(t, err)
+				raw, err := inner.Stat("obj")
+				require.NoError(t, err)
 
-			assert.Equal(t, int64(size), stat.Size)
-			require.Len(t, objects, 1)
-			assert.Equal(t, int64(size), objects[0].Size)
-			assert.Equal(t, encryptedSize(st.layout, int64(size)), raw.Size)
-			assert.Equal(t, content, readAll(t, st, "obj"))
-		})
+				assert.Equal(t, int64(size), stat.Size)
+				require.Len(t, objects, 1)
+				assert.Equal(t, int64(size), objects[0].Size)
+				assert.Equal(t, encryptedSize(st.layout, int64(size)), raw.Size)
+				assert.Equal(t, content, readAll(t, st, "obj"))
+			})
+		}
 	}
 }
 
@@ -83,21 +89,22 @@ func TestStorage_GetObjectRange_acrossChunks(t *testing.T) {
 		{name: "clamped past the end", offset: size - 3, length: 100},
 		{name: "everything", offset: 0, length: -1},
 	}
-	inner := inmemory.New("")
-	st := newTestStorage(t, inner)
-	content := newContent(size)
-	require.NoError(t, st.PutObject(t.Context(), "big", bytes.NewReader(content)))
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			end := int64(size)
-			if tt.length > 0 {
-				end = min(end, tt.offset+tt.length)
-			}
+	for _, kt := range keyTypes {
+		st := newTestStorageWith(t, inmemory.New(""), kt.key(t))
+		content := newContent(size)
+		require.NoError(t, st.PutObject(t.Context(), "big", bytes.NewReader(content)))
+		for _, tt := range tests {
+			t.Run(kt.name+"/"+tt.name, func(t *testing.T) {
+				end := int64(size)
+				if tt.length > 0 {
+					end = min(end, tt.offset+tt.length)
+				}
 
-			got := readRange(t, st, "big", tt.offset, tt.length)
+				got := readRange(t, st, "big", tt.offset, tt.length)
 
-			assert.Equal(t, content[tt.offset:end], got)
-		})
+				assert.Equal(t, content[tt.offset:end], got)
+			})
+		}
 	}
 }
 
@@ -116,17 +123,19 @@ func TestStorage_GetObjectRange_requests(t *testing.T) {
 		{name: "to the end", size: size, offset: 5, length: -1, want: 4},
 		{name: "a length past any end", size: size, offset: 5, length: math.MaxInt64, want: 4},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			inner := &countingStorage{Storager: inmemory.New("")}
-			st := newTestStorage(t, inner)
-			require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(newContent(tt.size))))
-			inner.reset()
+	for _, kt := range keyTypes {
+		for _, tt := range tests {
+			t.Run(kt.name+"/"+tt.name, func(t *testing.T) {
+				inner := &countingStorage{Storager: inmemory.New("")}
+				st := newTestStorageWith(t, inner, kt.key(t))
+				require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(newContent(tt.size))))
+				inner.reset()
 
-			readRange(t, st, "obj", tt.offset, tt.length)
+				readRange(t, st, "obj", tt.offset, tt.length)
 
-			assert.Equal(t, tt.want, inner.reads())
-		})
+				assert.Equal(t, tt.want, inner.reads())
+			})
+		}
 	}
 }
 
@@ -143,49 +152,86 @@ func TestStorage_GetObjectRange_requestOffsets(t *testing.T) {
 		{name: "into the final chunk", offset: size - chunkSize - 10, length: 20, span: true},
 		{name: "the final chunk alone", offset: size - 10, length: -1, span: false},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, kt := range keyTypes {
+		for _, tt := range tests {
+			t.Run(kt.name+"/"+tt.name, func(t *testing.T) {
+				// Arrange
+				inner := &recordingStorage{Storager: inmemory.New("")}
+				st := newTestStorageWith(t, inner, kt.key(t))
+				require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(newContent(size))))
+				stat, err := inner.Stat("obj")
+				require.NoError(t, err)
+				end := int64(size)
+				if tt.length > 0 {
+					end = tt.offset + tt.length
+				}
+				bodyStart, bodyEnd := st.layout.chunkSpan(tt.offset, end, stat.Size)
+				tailStart := st.layout.finalChunkOffset(stat.Size)
+				want := []rangeRequest{
+					{offset: 0, length: headerReadSize},
+					{offset: tailStart, length: stat.Size - tailStart},
+				}
+				if tt.span {
+					want = append(want, rangeRequest{offset: bodyStart, length: min(bodyEnd, tailStart) - bodyStart})
+				}
+				inner.reset()
+
+				// Act
+				readRange(t, st, "obj", tt.offset, tt.length)
+
+				// Assert
+				assert.Equal(t, want, inner.requests())
+			})
+		}
+	}
+}
+
+func TestStorage_GetObject_OtherKey(t *testing.T) {
+	for _, kt := range keyTypes {
+		t.Run(kt.name, func(t *testing.T) {
 			// Arrange
-			inner := &recordingStorage{Storager: inmemory.New("")}
-			st := newTestStorage(t, inner)
-			require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(newContent(size))))
-			stat, err := inner.Stat("obj")
-			require.NoError(t, err)
-			end := int64(size)
-			if tt.length > 0 {
-				end = tt.offset + tt.length
-			}
-			bodyStart, bodyEnd := st.layout.chunkSpan(tt.offset, end, stat.Size)
-			tailStart := st.layout.finalChunkOffset(stat.Size)
-			want := []rangeRequest{
-				{offset: 0, length: headerReadSize},
-				{offset: tailStart, length: stat.Size - tailStart},
-			}
-			if tt.span {
-				want = append(want, rangeRequest{offset: bodyStart, length: min(bodyEnd, tailStart) - bodyStart})
-			}
-			inner.reset()
+			inner := inmemory.New("")
+			writer := newTestStorageWith(t, inner, kt.key(t))
+			reader := newTestStorageWith(t, inner, kt.other(t))
+			require.NoError(t, writer.PutObject(t.Context(), "obj", bytes.NewReader(newContent(10))))
 
 			// Act
-			readRange(t, st, "obj", tt.offset, tt.length)
+			_, getErr := reader.GetObject(t.Context(), "obj")
+			_, rangeErr := reader.GetObjectRange(t.Context(), "obj", 0, 1)
 
 			// Assert
-			assert.Equal(t, want, inner.requests())
+			assert.ErrorIs(t, getErr, ErrNoKey)
+			assert.ErrorIs(t, rangeErr, ErrNoKey)
 		})
 	}
 }
 
-func TestStorage_GetObject_OtherIdentity(t *testing.T) {
-	inner := inmemory.New("")
-	writer := newTestStorage(t, inner)
-	reader := newTestStorage(t, inner)
-	require.NoError(t, writer.PutObject(t.Context(), "obj", bytes.NewReader(newContent(10))))
+// A key of the other type is another key to GetObject. Sizes and range reads
+// assume the storage's own header length, so the README asks for one key per
+// storage instead.
+func TestStorage_GetObject_KeyOfTheOtherType(t *testing.T) {
+	tests := []struct {
+		name           string
+		writer, reader func(t *testing.T) Key
+	}{
+		{name: "X25519 read with hybrid", writer: fixedKey(x25519Key), reader: newHybridKey},
+		{name: "hybrid read with X25519", writer: newHybridKey, reader: fixedKey(x25519Key)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			inner := inmemory.New("")
+			writer := newTestStorageWith(t, inner, tt.writer(t))
+			reader := newTestStorageWith(t, inner, tt.reader(t))
+			require.NoError(t, writer.PutObject(t.Context(), "obj", bytes.NewReader(newContent(10))))
 
-	_, getErr := reader.GetObject(t.Context(), "obj")
-	_, rangeErr := reader.GetObjectRange(t.Context(), "obj", 0, 1)
+			// Act
+			_, err := reader.GetObject(t.Context(), "obj")
 
-	assert.ErrorIs(t, getErr, ErrNoKey)
-	assert.ErrorIs(t, rangeErr, ErrNoKey)
+			// Assert
+			assert.ErrorIs(t, err, ErrNoKey)
+		})
+	}
 }
 
 func TestStorage_GetObject_Corrupt(t *testing.T) {
@@ -209,23 +255,25 @@ func TestStorage_GetObject_Corrupt(t *testing.T) {
 			return c
 		}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Arrange
-			inner := inmemory.New("")
-			st := newTestStorage(t, inner)
-			require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(newContent(tt.size))))
-			ciphertext := readAll(t, inner, "obj")
-			require.NoError(t, inner.PutObject(t.Context(), "obj", bytes.NewReader(tt.damage(ciphertext))))
+	for _, kt := range keyTypes {
+		for _, tt := range tests {
+			t.Run(kt.name+"/"+tt.name, func(t *testing.T) {
+				// Arrange
+				inner := inmemory.New("")
+				st := newTestStorageWith(t, inner, kt.key(t))
+				require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(newContent(tt.size))))
+				ciphertext := readAll(t, inner, "obj")
+				require.NoError(t, inner.PutObject(t.Context(), "obj", bytes.NewReader(tt.damage(ciphertext))))
 
-			// Act
-			getErr := readErr(st.GetObject(t.Context(), "obj"))
-			rangeErr := readErr(st.GetObjectRange(t.Context(), "obj", 0, -1))
+				// Act
+				getErr := readErr(st.GetObject(t.Context(), "obj"))
+				rangeErr := readErr(st.GetObjectRange(t.Context(), "obj", 0, -1))
 
-			// Assert
-			assert.ErrorIs(t, getErr, ErrCorruptObject)
-			assert.ErrorIs(t, rangeErr, ErrCorruptObject)
-		})
+				// Assert
+				assert.ErrorIs(t, getErr, ErrCorruptObject)
+				assert.ErrorIs(t, rangeErr, ErrCorruptObject)
+			})
+		}
 	}
 }
 
@@ -241,22 +289,27 @@ func TestStorage_Stat_TornObject(t *testing.T) {
 }
 
 func TestStorage_PutObject_StoresAnAgeFile(t *testing.T) {
-	inner := inmemory.New("")
-	identity, err := age.GenerateX25519Identity()
-	require.NoError(t, err)
-	st, err := New(inner, identity)
-	require.NoError(t, err)
-	content := []byte("a secret worth hiding")
+	for _, kt := range keyTypes {
+		t.Run(kt.name, func(t *testing.T) {
+			// Arrange
+			inner := inmemory.New("")
+			key := kt.key(t)
+			st := newTestStorageWith(t, inner, key)
+			content := []byte("a secret worth hiding")
 
-	require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(content)))
+			// Act
+			require.NoError(t, st.PutObject(t.Context(), "obj", bytes.NewReader(content)))
 
-	ciphertext := readAll(t, inner, "obj")
-	assert.NotContains(t, string(ciphertext), string(content))
-	plain, err := age.Decrypt(bytes.NewReader(ciphertext), identity)
-	require.NoError(t, err)
-	got, err := io.ReadAll(plain)
-	require.NoError(t, err)
-	assert.Equal(t, content, got)
+			// Assert
+			ciphertext := readAll(t, inner, "obj")
+			assert.NotContains(t, string(ciphertext), string(content))
+			plain, err := age.Decrypt(bytes.NewReader(ciphertext), key.identity)
+			require.NoError(t, err)
+			got, err := io.ReadAll(plain)
+			require.NoError(t, err)
+			assert.Equal(t, content, got)
+		})
+	}
 }
 
 func TestStorage_CopyAll(t *testing.T) {
@@ -423,34 +476,71 @@ func TestStorage_PutObject_FailedReadFailsThePut(t *testing.T) {
 	assert.False(t, exists)
 }
 
-func TestNew(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
-	require.NoError(t, err)
-	tests := []struct {
-		name     string
-		store    storages.Storager
-		identity *age.X25519Identity
-		wantErr  string
-	}{
-		{name: "no store", identity: identity, wantErr: "needs a store"},
-		{name: "no identity", store: inmemory.New(""), wantErr: "needs an identity"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Act
-			_, err := New(tt.store, tt.identity)
+func TestNew_noStore(t *testing.T) {
+	_, err := New(nil, newHybridKey(t))
 
-			// Assert
-			assert.ErrorContains(t, err, tt.wantErr)
-		})
+	assert.ErrorIs(t, err, ErrNoStore)
+}
+
+func TestNew_zeroKey(t *testing.T) {
+	_, err := New(inmemory.New(""), Key{})
+
+	assert.ErrorIs(t, err, ErrInvalidKey)
+}
+
+func TestStorage_Recipient(t *testing.T) {
+	key := newHybridKey(t)
+	st := newTestStorageWith(t, inmemory.New(""), key)
+
+	got := st.Recipient()
+
+	assert.Equal(t, key.Recipient(), got)
+}
+
+// Two fixed X25519 keys: age no longer recommends generating them, and a
+// storage still has to accept the ones its users hold.
+const (
+	x25519Key      = "AGE-SECRET-KEY-1TSWC8A2YAQRSRCZS7T2SXJESF43TLVTTJ42K6MK6HG2EJZ4C6X3QCG7SCN"
+	otherX25519Key = "AGE-SECRET-KEY-16M26585K494C3GPCU3P28NPX28QMAAZQZJVA2MYMDH2GLYRUSNKQJE8V7E"
+)
+
+// keyTypes are the key types a Storage accepts. A test whose outcome depends on
+// the header length runs once per type; key and other return two different keys.
+var keyTypes = []struct {
+	name       string
+	key, other func(t *testing.T) Key
+}{
+	{name: "hybrid", key: newHybridKey, other: newHybridKey},
+	{name: "X25519", key: fixedKey(x25519Key), other: fixedKey(otherX25519Key)},
+}
+
+func newHybridKey(t *testing.T) Key {
+	t.Helper()
+	identity, err := age.GenerateHybridIdentity()
+	require.NoError(t, err)
+	key, err := ParseKey(identity.String())
+	require.NoError(t, err)
+	return key
+}
+
+func fixedKey(s string) func(t *testing.T) Key {
+	return func(t *testing.T) Key {
+		t.Helper()
+		key, err := ParseKey(s)
+		require.NoError(t, err)
+		return key
 	}
 }
 
+// newTestStorage wraps inner with a new hybrid key, the type age-keygen makes.
 func newTestStorage(t *testing.T, inner storages.Storager) *Storage {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
-	require.NoError(t, err)
-	st, err := New(inner, identity)
+	return newTestStorageWith(t, inner, newHybridKey(t))
+}
+
+func newTestStorageWith(t *testing.T, inner storages.Storager, key Key) *Storage {
+	t.Helper()
+	st, err := New(inner, key)
 	require.NoError(t, err)
 	return st
 }
